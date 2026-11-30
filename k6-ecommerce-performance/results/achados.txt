@@ -1,0 +1,12 @@
+Achados face ao SLO
+Aceite: p(95) <= 400 ms, http_req_failed < 5%, custom_slo_violation_rate < 25%
+BASE_URL: http://localhost:3000
+
+http_req_duration p95: 212.6 ms (max 2007.3 ms)
+http_req_failed: 23.55%
+custom_order_creation_duration_ms p95: 71.7 ms
+custom_slo_violation_rate: 0.18%
+custom_unique_accounts_created: 358
+
+Acima de 400 ms:
+nenhum
