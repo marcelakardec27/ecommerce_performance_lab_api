@@ -7,7 +7,7 @@ export function runOpenModel(sharedFilters) {
   const filter = sharedFilters[__ITER % sharedFilters.length];
   const searchUrl = `${CONFIG.baseUrl}/search/products?q=${encodeURIComponent(filter.q)}&category=${encodeURIComponent(filter.category)}&minPrice=${filter.minPrice}&maxPrice=${filter.maxPrice}`;
 
-  const res = http.get(searchUrl);
+  const res = http.get(searchUrl, { tags: { name: 'get_search' } });
   sloViolationRate.add(res.timings.duration > CONFIG.sloLatencyMs);
 
   check(res, {

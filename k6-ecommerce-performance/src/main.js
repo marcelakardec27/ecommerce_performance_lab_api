@@ -22,6 +22,9 @@ export function setup() {
   );
 
   const token = loginRes.json('token') || '';
+  if (!token) {
+    throw new Error('setup não obteve token. Confirme a API e AUTH_EMAIL/AUTH_PASSWORD.');
+  }
   return { token };
 }
 
@@ -54,7 +57,11 @@ export const options = {
   thresholds: {
     // SLO principal: até 400 ms (p95)
     http_req_duration: [`p(95)<=${CONFIG.sloLatencyMs}`],
+    'http_req_duration{name:get_products}': [`p(95)<=${CONFIG.sloLatencyMs}`],
+    'http_req_duration{name:get_search}': [`p(95)<=${CONFIG.sloLatencyMs}`],
     http_req_failed: ['rate<0.05'],
+    'http_req_failed{scenario:closed_vus_scenario}': ['rate<0.05'],
+    'http_req_failed{scenario:open_throughput_scenario}': ['rate<0.05'],
     custom_order_creation_duration_ms: [`p(95)<=${CONFIG.sloLatencyMs}`],
     custom_slo_violation_rate: ['rate<0.25'],
   },
@@ -71,6 +78,14 @@ export function openScenario() {
 
 function fmt(value, digits = 1) {
   return value === null || value === undefined ? '-' : Number(value).toFixed(digits);
+}
+
+function collectChecks(group, acc = []) {
+  if (!group) return acc;
+  for (const item of group.checks || []) acc.push(item);
+  const children = Array.isArray(group.groups) ? group.groups : Object.values(group.groups || {});
+  for (const child of children) collectChecks(child, acc);
+  return acc;
 }
 
 function render(data) {
@@ -98,12 +113,37 @@ function render(data) {
     `custom_unique_accounts_created: ${accounts}`,
   ];
 
-  const slow = [];
-  if (duration['p(95)'] > CONFIG.sloLatencyMs) {
-    slow.push(`http_req_duration p95 ${fmt(duration['p(95)'])} ms`);
+  lines.push('');
+  lines.push('Por rota (tag name) e por cenário:');
+  for (const [name, metric] of Object.entries(data.metrics)) {
+    if (!metric.values) continue;
+    const tagged = name.includes('{name:') || name.includes('{scenario:');
+    if (!tagged) continue;
+    if (metric.values['p(95)'] !== undefined) {
+      lines.push(`- ${name} p95 ${fmt(metric.values['p(95)'])} ms (max ${fmt(metric.values.max)} ms)`);
+    } else if (metric.values.rate !== undefined) {
+      lines.push(`- ${name}: ${fmt(metric.values.rate * 100, 2)}%`);
+    }
   }
-  if (order['p(95)'] > CONFIG.sloLatencyMs) {
-    slow.push(`POST /orders p95 ${fmt(order['p(95)'])} ms`);
+
+  const checks = collectChecks(data.root_group);
+  if (checks.length) {
+    lines.push('');
+    lines.push('Checks:');
+    for (const item of checks) {
+      const total = item.passes + item.fails;
+      const rate = total ? (item.passes / total) * 100 : 0;
+      lines.push(`- ${item.name}: ${fmt(rate, 1)}% ok (${item.passes}/${total})`);
+    }
+  }
+
+  const slow = [];
+  for (const [name, metric] of Object.entries(data.metrics)) {
+    const p95 = metric.values && metric.values['p(95)'];
+    const isLatency = name.startsWith('http_req_duration') || name === 'custom_order_creation_duration_ms';
+    if (isLatency && p95 > CONFIG.sloLatencyMs) {
+      slow.push(`${name} p95 ${fmt(p95)} ms`);
+    }
   }
   lines.push('');
   lines.push(`Acima de ${CONFIG.sloLatencyMs} ms:`);

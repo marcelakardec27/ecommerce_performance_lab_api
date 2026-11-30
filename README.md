@@ -89,15 +89,15 @@ k6 run -e BASE_URL=http://localhost:3000 src/main.js
 
 Correm dois cenários ao mesmo tempo.
 
-O modelo fechado sobe até 10 utilizadores virtuais, fica assim 30 segundos e desce. Cada um lista produtos, cria uma conta nova, põe um artigo no carrinho, faz o pedido, consulta `/status` e espera 1 segundo. O login do arranque usa `admin@ecommerce.local` / `123456`. Carrinho e pedido usam esse token, o mesmo para todos os VUs.
+O modelo fechado sobe até 10 utilizadores virtuais, fica assim 30 segundos e desce. Cada um lista produtos, cria uma conta nova, entra com essa conta, põe um artigo no carrinho dela, faz o pedido, consulta `/status` e espera 1 segundo. O `setup()` entra com `admin@ecommerce.local` / `123456` e o teste para se esse login não devolver token. Esse token só segue no `GET /status`. Carrinho e pedido usam o token do login da conta acabada de criar, um por VU. O registo não devolve token.
 
 O modelo aberto começa 5 segundos depois e faz 10 buscas por segundo, durante 45 segundos, com os filtros de `k6-ecommerce-performance/data/categories.json`. `Computers` e `Electronics` existem no seed. `Accessories` não: essa linha volta vazia, e o atraso do perfil corre na mesma, antes do filtro.
 
-O aceite é p(95) até 400 ms no conjunto e no `POST /orders`, menos de 5% de respostas HTTP falhadas e menos de 25% de respostas acima de 400 ms. Se algum limite partir, o k6 termina com **exit 99**. O resumo fica em `k6-ecommerce-performance/results/achados.txt` e `achados.json`.
+O aceite é p(95) até 400 ms no conjunto, na listagem e na busca, e também no `POST /orders`. Menos de 5% de respostas HTTP falhadas no total e em cada cenário, e menos de 25% de respostas acima de 400 ms. Se algum limite partir, o k6 termina com **exit 99**. O resumo fica em `k6-ecommerce-performance/results/achados.txt` e `achados.json`, com o p(95) por rota e a taxa de cada `check`. As métricas gravadas pelo script são três: a duração do pedido, a quantidade de contas criadas e a taxa de respostas acima de 400 ms. O mapa dos conceitos do enunciado está no README dessa pasta.
 
-Na validação de 30/11/2026 o teste terminou com exit 99. O p(95) geral foi 212,6 ms e o do pedido 71,7 ms. O que reprovou foi a taxa de falhas: **23,55%**. Parte é 503 do perfil de `POST /orders`. Outra parte é 400 ou 409, porque o carrinho do admin é partilhado.
+Na validação de 30/11/2026, já com um token por VU, o teste terminou com exit 99. O p(95) geral foi 214,8 ms e o do pedido 69,7 ms. A busca (`GET /search/products`) ficou com p(95) de **2002,4 ms**. A listagem ficou com p(95) de 229,0 ms e máximo de 809,0 ms. O modelo aberto teve 0% de falhas. O modelo fechado teve **15,05%**, e o conjunto **12,34%**.
 
-O script aponta a rota pelo nome do `check`: `GET /products dentro do SLO (<=400ms)` no modelo fechado e `GET /search/products dentro do SLO (<=400ms)` no modelo aberto. Os dois comparam a duração com 400 ms. O `achados.txt` desta corrida não separa esses p(95): o valor misturado ficou em 212,6 ms. Numa medição à parte, com req/s suficientes para o perfil mudar de patamar, a listagem ficou com p(95) de 814 ms e a busca com 2,01 s. O passo a passo dos checks está no README dessa pasta.
+Registo, login e carrinho passaram nas 340 iterações. O pedido só devolveu 201 em 9,7% dos casos. O carrinho de cada conta recebeu o artigo, por isso essas falhas são o 503 do perfil, quando a API passa de cerca de 10 HTTP por segundo. O `achados.txt` mostra o p(95) da tag `get_search` e a taxa de cada `check`.
 
 ## Testes automatizados
 

@@ -30,7 +30,7 @@ k6 run -e BASE_URL=http://localhost:3000 -e SLO_MS=400 -e AUTH_EMAIL=admin@ecomm
 | `AUTH_PASSWORD` | `123456` | `CONFIG.authPassword` |
 | `SLO_MS` | `400` | `CONFIG.sloLatencyMs`, limite do p(95) |
 
-O k6 termina com **exit 99** quando um threshold quebra. Nesta API isso é esperado: a carga faz o `POST /orders` falhar. No fim, o `handleSummary` grava `results/achados.txt` e `results/achados.json`. A pasta `results/` já existe; o k6 não a cria sozinho.
+O k6 termina com **exit 99** quando um threshold quebra. Nesta API isso é esperado: a busca passa de 400 ms e o `POST /orders` falha com 503. No fim, o `handleSummary` grava `results/achados.txt` e `results/achados.json`. A pasta `results/` já existe; o k6 não a cria sozinho.
 
 ## Estrutura
 
@@ -52,54 +52,59 @@ k6-ecommerce-performance/
 └── README.md
 ```
 
-## Os 13 conceitos
+## Os conceitos pedidos
 
-| # | Conceito | Onde está |
+| # | Conceito do enunciado | Onde está no código |
 |---|---|---|
-| 1 | Módulos ES. O `main.js` só orquestra. | `src/main.js` e a pasta `src/` |
-| 2 | Think time com `sleep(1)` no fim da jornada fechada. | `src/scenarios/closedModel.js` |
-| 3 | Métricas customizadas: `Trend` do `POST /orders`, `Counter` de contas criadas e `Rate` de violações do SLO. | `src/metrics/customMetrics.js` |
-| 4 | `summaryTrendStats`: avg, min, med, max, p(90), p(95). | `options` em `src/main.js` |
-| 5 | `handleSummary` escreve o relatório de achados. | `src/main.js` |
-| 6 | Variáveis de ambiente com `__ENV`. | `src/config/env.js` |
-| 7 | `check` valida o status e não aborta o VU. | `closedModel.js` e `openModel.js` |
-| 8 | Thresholds: p(95) ≤ 400 ms, `http_req_failed` &lt; 5%, violação de SLO &lt; 25%. Exit 99 se falharem. | `options` em `src/main.js` |
-| 9 | Correlação: o token devolvido no login segue no header `Authorization`. | `src/scenarios/closedModel.js` |
-| 10 | `group` junta catálogo, cadastro, carrinho e pedido no modelo fechado. | `closedModel.js` |
-| 11 | Stages do modelo fechado: 15 s até 10 VUs, 30 s de patamar, 15 s até 0. | `options` em `src/main.js` |
-| 12 | Dois cenários em simultâneo, cada um com a sua função `exec`. | `options.scenarios` em `src/main.js` |
-| 13 | `SharedArray` com `data/categories.json` (`category`, `q`, `minPrice`, `maxPrice`). | `src/main.js` |
+| 1 | Ramp-up e ramp-down (stages) | `closed_vus_scenario` em `src/main.js`: 15 s até 10 VUs, 30 s de patamar, 15 s até 0. `gracefulRampDown` dá mais 10 s para as iterações em curso terminarem |
+| 2 | Think time (`sleep`) | `sleep(1)` no fim de `runClosedModel` em `src/scenarios/closedModel.js` |
+| 3 | Checks | `check` de status e de SLO em `closedModel.js` e `openModel.js`. O `check` regista e o VU segue |
+| 4 | Thresholds | `options.thresholds` em `src/main.js`: p(95) ≤ 400 ms no conjunto, em `get_products` e em `get_search`; `http_req_failed` &lt; 5% no total e em cada cenário; p(95) do pedido; violação de SLO &lt; 25%. Exit 99 se falharem |
+| 5 | Geração dinâmica de dados únicos | `generateUniqueUser(__VU, __ITER)` em `src/utils/dataGenerator.js`. O e-mail junta instante, VU, iteração e um aleatório, para o `POST /auth/register` não repetir |
+| 6 | Reaproveitamento de dados de outro pedido | O `id` do primeiro produto da listagem vai para o carrinho. O token do `POST /auth/login` dessa conta vai no `Authorization` do carrinho e do pedido. O token do `setup()` vai no `GET /status` |
+| 7 | Variáveis de ambiente | `__ENV` em `src/config/env.js`: `BASE_URL`, `AUTH_EMAIL`, `AUTH_PASSWORD`, `SLO_MS` |
+| 8 | SharedArray (massa externa, data driven) | `productFilters` em `src/main.js` lê `data/categories.json`. No modelo fechado a linha é `(__VU + __ITER) % length`; no aberto, `__ITER % length` |
+| 9 | Função `setup` | `setup()` em `src/main.js` faz login uma vez, antes dos VUs. Sem token, o teste para. O valor volta em `setupData.token` |
+| 10 | Métricas customizadas | `src/metrics/customMetrics.js`: `Trend` `custom_order_creation_duration_ms`, `Counter` `custom_unique_accounts_created`, `Rate` `custom_slo_violation_rate` |
+| 11 | Modelo fechado (quantidade de VUs) | `executor: 'ramping-vus'` em `closed_vus_scenario`, função `closedScenario` |
+| 12 | Modelo aberto (throughput) | `executor: 'constant-arrival-rate'`, 10 iterações por segundo, durante 45 s, função `openScenario`. Reserva 5 VUs (`preAllocatedVUs`) e pode subir até 30 (`maxVUs`) |
+| 13 | Modularização | `main.js` só orquestra. Config, métricas, dados e os dois cenários estão em ficheiros próprios |
 
-O `setup()` corre uma vez, antes dos VUs, e faz login com `CONFIG.authEmail` / `CONFIG.authPassword`. O token volta em `setupData.token`. A massa de `categories.json` fica no `SharedArray`. Cada linha alimenta a listagem e a busca: `Computers`/`notebook` (500–5000), `Electronics`/`phone` (100–3000) e `Accessories`/`mouse` (20–500).
+O script também usa `group` no fluxo fechado, `summaryTrendStats` (avg, min, med, max, p(90), p(95)) e `handleSummary`, que grava `results/achados.txt` e `results/achados.json`. Cada pedido HTTP leva a tag `name`, para o p(95) da listagem e o da busca aparecerem separados.
 
-O modelo fechado, num único grupo, lista produtos com o filtro partilhado, regista uma conta única, põe o primeiro produto no carrinho, cria o pedido e consulta `/status`. O `POST /auth/register` desta API devolve o utilizador sem token, por isso o carrinho e o pedido usam o token do `setup()`. `custom_unique_accounts_created` sobe quando o registo devolve 200 ou 201. `custom_order_creation_duration_ms` mede o `POST /orders`. Cada resposta acima de `CONFIG.sloLatencyMs` conta em `custom_slo_violation_rate`. O `sleep(1)` é o think time. O modelo aberto começa 5 s depois, sem `sleep`: 10 `GET /search/products` por segundo, durante 45 s, com `q`, `category`, `minPrice` e `maxPrice` da linha da vez (`__ITER`).
+O `setup()` usa `CONFIG.authEmail` e `CONFIG.authPassword`. A massa de `categories.json` fica no `SharedArray`. Cada linha alimenta a listagem e a busca: `Computers`/`notebook` (500–5000), `Electronics`/`phone` (100–3000) e `Accessories`/`mouse` (20–500). `Accessories` não existe no seed da API. Quando a listagem vem vazia, o carrinho usa o produto `1`.
+
+O modelo fechado, num único grupo, lista produtos com o filtro da linha `(__VU + __ITER) % length`, regista uma conta única e faz login com esse e-mail e senha. O carrinho e o pedido usam o token desse login, um por VU. O `POST /auth/register` não devolve token. `custom_unique_accounts_created` sobe quando o registo devolve 200 ou 201. `custom_order_creation_duration_ms` mede o `POST /orders`. Cada resposta acima de `CONFIG.sloLatencyMs` conta em `custom_slo_violation_rate`. O `sleep(1)` é o think time. O `GET /status` reaproveita o token do `setup()`. Ao descer para 0 VUs, `gracefulRampDown` espera 10 s pelas iterações que ainda estão no `sleep`. O modelo aberto começa 5 s depois, sem `sleep`: 10 `GET /search/products` por segundo, durante 45 s, com 5 VUs já reservados e teto de 30. A linha da vez é `__ITER % length`, com `q`, `category`, `minPrice` e `maxPrice`.
 
 ## Achados face ao SLO
 
-O SLO é latência até **400 ms**. A execução de 30/11/2026, com a API em `http://localhost:3000`, terminou com **exit 99**.
+O SLO é latência até **400 ms**. A execução de 30/11/2026, com a API em `http://localhost:3000` e um token por VU, terminou com **exit 99**.
 
-O teste reconhece cada caso assim:
+O teste marca cada caso no próprio pedido:
 
 | O que procura | Onde | Como marca |
 |---|---|---|
-| Listagem acima de 400 ms | `closedModel.js` | O `check` chama-se `GET /products dentro do SLO (<=400ms)`. Passa quando `r.timings.duration <= CONFIG.sloLatencyMs`. |
-| Busca acima de 400 ms | `openModel.js` | O `check` chama-se `GET /search/products dentro do SLO (<=400ms)`, com a mesma comparação. |
-| Qualquer resposta acima de 400 ms | `trackSlo()` e a busca | `sloViolationRate.add(true)` quando a duração passa de `CONFIG.sloLatencyMs`. A métrica é `custom_slo_violation_rate`. O threshold reprova se a taxa chegar a 25%. |
-| Pedido lento | `closedModel.js` | `orderCreationDuration.add` grava `custom_order_creation_duration_ms`. O threshold olha o p(95) desta métrica, só do `POST /orders`. |
-| Pedido com erro | `closedModel.js` | O `check` `POST /orders status 200/201` falha quando o status não é esse. O threshold `http_req_failed` reprova o teste se 5% ou mais dos pedidos HTTP falharem. Não diz o nome da rota. |
-| Tempo de tudo junto | `src/main.js` | O threshold `http_req_duration` compara o p(95) de todas as rotas com `CONFIG.sloLatencyMs`. |
+| Listagem acima de 400 ms | `closedModel.js` | Tag `name:get_products` e o `check` `GET /products dentro do SLO (<=400ms)`. O threshold olha o p(95) dessa tag. |
+| Busca acima de 400 ms | `openModel.js` | Tag `name:get_search` e o `check` `GET /search/products dentro do SLO (<=400ms)`. O threshold olha o p(95) dessa tag. |
+| Qualquer resposta acima de 400 ms | `trackSlo()` | `custom_slo_violation_rate`. O threshold reprova a partir de 25%. |
+| Pedido lento | `closedModel.js` | `custom_order_creation_duration_ms`, só do `POST /orders`. |
+| Pedido com erro | `closedModel.js` | O `check` `POST /orders status 200/201`. O threshold `http_req_failed` do cenário fechado separa estas falhas das da busca. |
+| Tempo de tudo junto | `src/main.js` | O threshold `http_req_duration` compara o p(95) de todas as rotas com 400 ms. |
 
-O `check` não aborta o VU e não parte o teste sozinho. O teste parte quando um threshold falha. O `handleSummary` escreve `results/achados.txt` e só lista uma métrica em "Acima de 400 ms" se o p(95) dela passar do limite. Na corrida completa essa lista ficou em **nenhum**, porque o p(95) misturado foi 212,6 ms.
+O `check` regista e o VU segue. O teste termina com exit 99 quando um threshold falha. O `achados.txt` lista o p(95) de cada tag e a percentagem de cada `check`.
 
-O p(95) por rota não sai desse ficheiro. O nome da rota lenta sai do `check`. O tempo de cada uma foi medido à parte, na carga em que o perfil da API dispara:
+| O que foi medido | Resultado | Limite |
+|---|---:|---|
+| `http_req_duration` p(95) | 214,8 ms (máximo 2029,5 ms) | 400 ms |
+| `GET /products` p(95) | 229,0 ms (máximo 809,0 ms) | 400 ms |
+| `GET /search/products` p(95) | **2002,4 ms** | 400 ms |
+| `POST /orders` p(95) | 69,7 ms | 400 ms |
+| `http_req_failed` | **12,34%** | 5% |
+| Falhas do modelo fechado | **15,05%** | 5% |
+| Falhas do modelo aberto | 0% | 5% |
+| Respostas acima de 400 ms | 2,61% | 25% |
+| Contas criadas | 340 | — |
 
-| Endpoint | No teste | p(95) | Erros | SLO de 400 ms |
-|---|---|---:|---:|---|
-| `GET /products` | Modelo fechado | **814 ms** (máximo 2,51 s) | 0% | Acima |
-| `GET /search/products` | Modelo aberto | **2,01 s** | 0% | Acima |
-| `POST /orders` | Modelo fechado | 71,7 ms | a carga gera 503 | Dentro do tempo |
-| `GET /orders` | Não entra neste script | 63 ms | **27%** | Dentro do tempo |
+Nesta carga, a rota acima do SLO de latência é `GET /search/products`: p(95) de 2,00 s e 0% de erro de status. O `check` de SLO da busca passou em 85,7% (382/446). A listagem ficou com p(95) de 229 ms; o máximo foi 809 ms e 99,7% dos `check` de SLO passaram.
 
-São dois endpoints acima do SLO de latência: a listagem e a busca. A listagem fica na casa dos 800 ms e algumas respostas chegam a 2,5 s. A busca fica estável em cerca de 2 s.
-
-`POST /orders` responde depressa (p(95) 71,7 ms no cenário completo) e falha quando há muitos pedidos por segundo. No conjunto, **23,55%** das respostas falharam, acima do limite de 5%. Foram criadas 358 contas. Só 0,18% de todas as respostas passaram de 400 ms, porque a maioria das chamadas não é a listagem nem a busca. O perfil está em `../src/utils/performance.js`.
+Registo, login e carrinho passaram a 100% (340/340). Cada VU entrou com a sua conta. O `POST /orders` continua rápido e o `check` de status passou em 9,7% (33/340). Com o carrinho a passar sempre, essas falhas são o 503 do perfil da API, quando o total de HTTP passa de cerca de 10 por segundo. O perfil está em `../src/utils/performance.js`. O script não chama `GET /orders`.
