@@ -1,6 +1,6 @@
 # k6 — E-commerce Performance
 
-Teste de performance da [E-commerce Performance Lab API](../README.md). Dois modelos de carga correm contra `http://localhost:3000`. O SLO é **p(95) ≤ 400 ms**. Os thresholds aceitam até 5% de `http_req_failed` e até 25% de respostas acima do SLO.
+Teste de performance da [E-commerce Performance Lab API](../../README.md). A pasta exigida pelo enunciado é `test/k6`. Dois modelos de carga correm contra `http://localhost:3000`. O SLO é **p(95) ≤ 400 ms**. Os thresholds aceitam até 5% de `http_req_failed` e até 25% de respostas acima do SLO.
 
 ## Executar
 
@@ -11,11 +11,22 @@ npm install
 npm start
 ```
 
-Noutra shell, nesta pasta:
+Noutra shell, na pasta `test/k6`:
 
 ```bash
 k6 run src/main.js
 ```
+
+O HTML do web dashboard (entrega 2) sai no fim da mesma execução. No PowerShell, a partir de `test/k6`:
+
+```powershell
+$env:K6_WEB_DASHBOARD="true"
+$env:K6_WEB_DASHBOARD_EXPORT="relatorio.html"
+$env:K6_WEB_DASHBOARD_PERIOD="2s"
+k6 run src/main.js
+```
+
+O ficheiro `relatorio.html` fica nesta pasta. O gráfico entra no HTML porque o teste dura mais do que três vezes o período de 2 s. A prova do endpoint, da request e das métricas acima do limite está em [evidencias.md](evidencias.md).
 
 Variáveis úteis:
 
@@ -35,7 +46,7 @@ O k6 termina com **exit 99** quando um threshold quebra. Nesta API isso é esper
 ## Estrutura
 
 ```
-k6-ecommerce-performance/
+test/k6/
 ├── data/
 │   └── categories.json          # Massa externa para Data Driven Test via SharedArray
 ├── src/
@@ -49,6 +60,13 @@ k6-ecommerce-performance/
 │   │   ├── closedModel.js       # Modelo fechado (VUs + stages + sleep + fluxo autenticado)
 │   │   └── openModel.js         # Modelo aberto (throughput / constant-arrival-rate)
 │   └── main.js                  # options, setup(), SharedArray e thresholds
+├── results/
+│   ├── achados.txt
+│   └── achados.json
+├── relatorio.html               # Web dashboard exportado na execução
+├── evidencias.md                # Endpoint, request e métricas acima do limite
+├── prints/
+│   └── relatorio.png            # Print do dashboard desta execução
 └── README.md
 ```
 
@@ -78,7 +96,7 @@ O modelo fechado, num único grupo, lista produtos com o filtro da linha `(__VU 
 
 ## Achados face ao SLO
 
-O SLO é latência até **400 ms**. A execução de 30/11/2026, com a API em `http://localhost:3000` e um token por VU, terminou com **exit 99**.
+O SLO é latência até **400 ms**. A execução de 08/12/2026, com a API em `http://localhost:3000`, o web dashboard exportado para `relatorio.html` e um token por VU, terminou com **exit 99**. O print e a request estão em [evidencias.md](evidencias.md).
 
 O teste marca cada caso no próprio pedido:
 
@@ -95,16 +113,16 @@ O `check` regista e o VU segue. O teste termina com exit 99 quando um threshold 
 
 | O que foi medido | Resultado | Limite |
 |---|---:|---|
-| `http_req_duration` p(95) | 214,8 ms (máximo 2029,5 ms) | 400 ms |
-| `GET /products` p(95) | 229,0 ms (máximo 809,0 ms) | 400 ms |
-| `GET /search/products` p(95) | **2002,4 ms** | 400 ms |
-| `POST /orders` p(95) | 69,7 ms | 400 ms |
-| `http_req_failed` | **12,34%** | 5% |
-| Falhas do modelo fechado | **15,05%** | 5% |
+| `http_req_duration` p(95) | 228,2 ms (máximo 2048,7 ms) | 400 ms |
+| `GET /products` p(95) | 234,8 ms (máximo 815,2 ms) | 400 ms |
+| `GET /search/products` p(95) | **2015,6 ms** | 400 ms |
+| `POST /orders` p(95) | 75,3 ms | 400 ms |
+| `http_req_failed` | **12,15%** | 5% |
+| Falhas do modelo fechado | **14,80%** | 5% |
 | Falhas do modelo aberto | 0% | 5% |
-| Respostas acima de 400 ms | 2,61% | 25% |
+| Respostas acima de 400 ms | 3,50% | 25% |
 | Contas criadas | 340 | — |
 
-Nesta carga, a rota acima do SLO de latência é `GET /search/products`: p(95) de 2,00 s e 0% de erro de status. O `check` de SLO da busca passou em 85,7% (382/446). A listagem ficou com p(95) de 229 ms; o máximo foi 809 ms e 99,7% dos `check` de SLO passaram.
+Nesta carga, a rota acima do SLO de latência é `GET /search/products`: p(95) de 2,02 s e 0% de erro de status. O `check` de SLO da busca passou em 80,9% (359/444). A listagem ficou com p(95) de 234,8 ms; o máximo foi 815,2 ms e 99,4% dos `check` de SLO passaram.
 
-Registo, login e carrinho passaram a 100% (340/340). Cada VU entrou com a sua conta. O `POST /orders` continua rápido e o `check` de status passou em 9,7% (33/340). Com o carrinho a passar sempre, essas falhas são o 503 do perfil da API, quando o total de HTTP passa de cerca de 10 por segundo. O perfil está em `../src/utils/performance.js`. O script não chama `GET /orders`.
+Registo, login e carrinho passaram a 100% (340/340). Cada VU entrou com a sua conta. O `POST /orders` continua rápido e o `check` de status passou em 11,2% (38/340). Com o carrinho a passar sempre, essas falhas são o 503 do perfil da API, quando o total de HTTP passa de cerca de 10 por segundo. O perfil está em `../../src/utils/performance.js`. O script não chama `GET /orders`.
