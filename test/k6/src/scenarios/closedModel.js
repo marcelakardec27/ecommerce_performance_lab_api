@@ -28,7 +28,7 @@ export function runClosedModel(setupData, sharedFilters) {
 
     check(listRes, {
       'GET /products status 200': (r) => r.status === 200,
-      'GET /products dentro do SLO (<=400ms)': (r) => r.timings.duration <= CONFIG.sloLatencyMs,
+      'GET /products duracao da resposta <= 400ms': (r) => r.timings.duration <= CONFIG.sloLatencyMs,
     });
 
     const firstProductId = listRes.json('items.0.id') || 1;

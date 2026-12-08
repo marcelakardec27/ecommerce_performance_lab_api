@@ -1,29 +1,30 @@
 Achados face ao SLO
-Aceite: p(95) <= 400 ms, http_req_failed < 5%, custom_slo_violation_rate < 25%
+Aceite: duracao media <= 400 ms e taxa de erros <= 1%
 BASE_URL: http://localhost:3000
 
-http_req_duration p95: 228.2 ms (max 2048.7 ms)
-http_req_failed: 12.15%
-custom_order_creation_duration_ms p95: 75.3 ms
-custom_slo_violation_rate: 3.50%
-custom_unique_accounts_created: 340
+http_req_duration media: 1381.9 ms (p95 2015.5 ms, max 2527.4 ms)
+http_req_failed: 4.77%
+custom_order_creation_duration_ms media: 56.2 ms
+custom_slo_violation_rate: 70.91%
+custom_unique_accounts_created: 239
 
-Por rota (tag name) e por cenário:
-- http_req_duration{name:get_products} p95 234.8 ms (max 815.2 ms)
-- http_req_duration{name:get_search} p95 2015.6 ms (max 2048.7 ms)
-- http_req_failed{scenario:closed_vus_scenario}: 14.80%
-- http_req_failed{scenario:open_throughput_scenario}: 0.00%
+Por endpoint (tag name): media e taxa de erros
+- post_orders: media 56.2 ms, erros 89.54%
+- get_products: media 829.9 ms, erros 0.00%
+- get_search: media 1958.1 ms, erros 0.00%
 
 Checks:
-- GET /search/products status 200: 100.0% ok (444/444)
-- GET /search/products dentro do SLO (<=400ms): 80.9% ok (359/444)
-- GET /products status 200: 100.0% ok (340/340)
-- GET /products dentro do SLO (<=400ms): 99.4% ok (338/340)
-- POST /auth/register status 200/201: 100.0% ok (340/340)
-- POST /auth/login status 200: 100.0% ok (340/340)
-- POST /auth/login devolve token: 100.0% ok (340/340)
-- POST /cart/items status 200/201: 100.0% ok (340/340)
-- POST /orders status 200/201: 11.2% ok (38/340)
+- GET /search/products status 200: 100.0% ok (3056/3056)
+- GET /search/products duracao da resposta <= 400ms: 2.4% ok (74/3056)
+- GET /products status 200: 100.0% ok (239/239)
+- GET /products duracao da resposta <= 400ms: 15.5% ok (37/239)
+- POST /auth/register status 200/201: 100.0% ok (239/239)
+- POST /auth/login status 200: 100.0% ok (239/239)
+- POST /auth/login devolve token: 100.0% ok (239/239)
+- POST /cart/items status 200/201: 100.0% ok (239/239)
+- POST /orders status 200/201: 10.5% ok (25/239)
 
-Acima de 400 ms:
-- http_req_duration{name:get_search} p95 2015.6 ms
+Acima do SLO (media > 400 ms ou erros > 1%):
+- post_orders: erros 89.54% (limite 1%)
+- get_products: media 829.9 ms (limite 400 ms)
+- get_search: media 1958.1 ms (limite 400 ms)

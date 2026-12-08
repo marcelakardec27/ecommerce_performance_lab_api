@@ -12,6 +12,6 @@ export function runOpenModel(sharedFilters) {
 
   check(res, {
     'GET /search/products status 200': (r) => r.status === 200,
-    'GET /search/products dentro do SLO (<=400ms)': (r) => r.timings.duration <= CONFIG.sloLatencyMs,
+    'GET /search/products duracao da resposta <= 400ms': (r) => r.timings.duration <= CONFIG.sloLatencyMs,
   });
 }

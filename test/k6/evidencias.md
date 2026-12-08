@@ -1,18 +1,25 @@
-# Evidência: GET /search/products acima do SLO
+# Evidência: endpoints acima do SLO
 
-Execução de 08/12/2026, API em `http://localhost:3000`, pasta `test/k6`. O k6 terminou com **exit 99**. O relatório completo desta corrida é [relatorio.html](relatorio.html). O resumo em texto é [results/achados.txt](results/achados.txt).
+Execução de 08/12/2026, API em `http://localhost:3000`, pasta `test/k6`. O k6 terminou com **exit 99**. O relatório completo é [relatorio.html](relatorio.html). O resumo em texto é [results/achados.txt](results/achados.txt).
 
-O problema de latência está numa rota só. O status dessa rota continua 200. O que passa do limite é o tempo.
+O SLO aceite para todos os endpoints é:
 
-## 1. Endpoint
+- duração **média** até **400 ms**
+- taxa de **erros** até **1%** (status 0 ou ≥ 400 devolvido pela aplicação; o teste não envia pedidos inválidos de propósito)
 
-`GET /search/products`
+Três endpoints passaram desses limites. Dois bastam para o bónus. Registo, login e carrinho ficaram em 0% de erro (239/239).
 
-O modelo aberto chama esta rota a 10 iterações por segundo, durante 45 segundos, sem think time. Cada iteração usa uma linha de `data/categories.json`.
+| Endpoint | Média | Limite | Erros | Limite | O que falha |
+|---|---:|---:|---:|---:|---|
+| `GET /search/products` | **1958,1 ms** | 400 ms | 0% | 1% | média |
+| `GET /products` | **829,9 ms** | 400 ms | 0% | 1% | média |
+| `POST /orders` | 56,2 ms | 400 ms | **89,54%** | 1% | erros |
 
-## 2. Request
+O conjunto também passou dos dois limites: média **1381,9 ms** e erros **4,77%**.
 
-Trecho de `src/scenarios/openModel.js`. A URL leva `q`, `category`, `minPrice` e `maxPrice`. A tag `name:get_search` separa o p(95) desta rota do resto do teste.
+## 1. GET /search/products — média 1958,1 ms
+
+O modelo aberto chama esta rota a 70 iterações por segundo, durante 45 segundos. Cada iteração usa uma linha de `data/categories.json` (`q`, `category`, `minPrice`, `maxPrice`). A tag `name:get_search` isola a média desta rota.
 
 ```javascript
 const filter = sharedFilters[__ITER % sharedFilters.length];
@@ -21,59 +28,80 @@ const searchUrl = `${CONFIG.baseUrl}/search/products?q=${encodeURIComponent(filt
 const res = http.get(searchUrl, { tags: { name: 'get_search' } });
 ```
 
-Massa usada, uma linha por iteração:
-
-| category | q | minPrice | maxPrice |
-|---|---|---:|---:|
-| Computers | notebook | 500 | 5000 |
-| Electronics | phone | 100 | 3000 |
-| Accessories | mouse | 20 | 500 |
-
 Exemplo da primeira linha, tal como o k6 a monta:
 
 ```
 GET http://localhost:3000/search/products?q=notebook&category=Computers&minPrice=500&maxPrice=5000
 ```
 
-As outras duas linhas trocam só a query: `q=phone&category=Electronics&minPrice=100&maxPrice=3000` e `q=mouse&category=Accessories&minPrice=20&maxPrice=500`.
+As outras duas linhas são `q=phone&category=Electronics&minPrice=100&maxPrice=3000` e `q=mouse&category=Accessories&minPrice=20&maxPrice=500`.
 
-O threshold que olha para esta request está em `src/main.js`:
+| Métrica | Resultado | Limite |
+|---|---:|---:|
+| `http_req_duration{name:get_search}` média | **1958,1 ms** | 400 ms |
+| `http_req_failed{name:get_search}` | 0% | 1% |
+| status 200 | 100% (3056/3056) | — |
+
+O status continua 200. O que passa do SLO é a média. A API espera 2 s nesta rota quando o total de HTTP passa de 60 por segundo (`src/utils/performance.js`, perfil `abrupt-latency`).
+
+## 2. GET /products — média 829,9 ms
+
+O modelo fechado lista produtos com a mesma massa, antes de criar a conta.
 
 ```javascript
-'http_req_duration{name:get_search}': [`p(95)<=${CONFIG.sloLatencyMs}`],
+const listUrl = `${CONFIG.baseUrl}/products?category=${encodeURIComponent(filter.category)}&minPrice=${filter.minPrice}&maxPrice=${filter.maxPrice}&page=1&limit=10`;
+const listRes = http.get(listUrl, { tags: { name: 'get_products' } });
 ```
 
-`CONFIG.sloLatencyMs` é 400.
-
-## 3. Métrica ao lado do limite
-
-| O que foi medido | Resultado | Limite | Face ao limite |
-|---|---:|---:|---|
-| `http_req_duration{name:get_search}` p(95) | **2015,6 ms** | 400 ms | acima |
-| máximo da busca | 2048,7 ms | 400 ms | acima |
-| `GET /search/products` status 200 | 100% (444/444) | — | a rota responde |
-| check de SLO da busca (`<=400 ms`) | 80,9% (359/444) | — | 85 respostas passaram de 400 ms |
-| `http_req_duration` p(95) de todas as rotas | 228,2 ms | 400 ms | dentro |
-| `GET /products` p(95) | 234,8 ms | 400 ms | dentro |
-| `http_req_failed` | **12,15%** | 5% | acima |
-| falhas do modelo fechado | **14,80%** | 5% | acima |
-| falhas do modelo aberto (só a busca) | 0% | 5% | dentro |
-
-A linha que o k6 escreveu no fim da execução:
+Exemplo:
 
 ```
-time="2026-12-08T12:15:37Z" level=error msg="thresholds on metrics 'http_req_duration{name:get_search}, http_req_failed, http_req_failed{scenario:closed_vus_scenario}' have been crossed"
+GET http://localhost:3000/products?category=Computers&minPrice=500&maxPrice=5000&page=1&limit=10
 ```
 
-A busca explica o primeiro threshold. O p(95) de 2015,6 ms é o atraso de 2 s do perfil da API em `GET /search/products` quando o total de HTTP da API passa de 60 por segundo (`src/utils/performance.js`). O status fica 200, por isso o modelo aberto tem 0% de `http_req_failed`.
+| Métrica | Resultado | Limite |
+|---|---:|---:|
+| `http_req_duration{name:get_products}` média | **829,9 ms** | 400 ms |
+| `http_req_failed{name:get_products}` | 0% | 1% |
+| status 200 | 100% (239/239) | — |
 
-Os outros dois thresholds vêm do `POST /orders`: o p(95) do pedido foi 75,3 ms (dentro de 400 ms), mas o check de status passou só em 11,2% (38/340). Carrinho, registo e login passaram em 340/340. Essas falhas são o 503 do mesmo perfil, quando o total de HTTP passa de cerca de 10 por segundo.
+O status continua 200. A média passa de 400 ms porque, acima de 60 HTTP por segundo, esta rota espera 800 ms (perfil `gradual-latency`).
+
+## 3. POST /orders — 89,54% de erros
+
+Depois do login da conta criada na iteração, o teste envia o token dessa conta. O corpo vai vazio: o pedido usa o carrinho já preenchido. O `POST /cart/items` dessa mesma conta passou em 239/239, por isso o 503 não vem de carrinho vazio nem de pedido mal formado.
+
+```javascript
+const orderRes = http.post(`${CONFIG.baseUrl}/orders`, null, {
+  headers: {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${userToken}`,
+  },
+  tags: { name: 'post_orders' },
+});
+```
+
+Exemplo:
+
+```
+POST http://localhost:3000/orders
+Content-Type: application/json
+Authorization: Bearer <token do POST /auth/login desta iteração>
+```
+
+| Métrica | Resultado | Limite |
+|---|---:|---:|
+| `http_req_duration{name:post_orders}` média | 56,2 ms | 400 ms |
+| `http_req_failed{name:post_orders}` | **89,54%** | 1% |
+| status 200/201 | 10,5% (25/239) | — |
+
+A média cabe em 400 ms. A taxa de erros não cabe em 1%. Acima de cerca de 10 HTTP por segundo, a API responde 503 em cerca de 90% dos `POST /orders` (perfil `abrupt-errors`).
 
 ## 4. Print do web dashboard
 
-Overview da mesma execução. No gráfico **HTTP Request Duration** o p(95) sobe até **2,0 s** a partir de 12:15:00 e mantém-se nesse patamar enquanto a busca corre. O limite aceite é 400 ms.
+Overview da mesma execução. A duração média do conjunto ficou em **1381,9 ms**, acima dos 400 ms, puxada pela busca e pela listagem.
 
-![Web dashboard da execução de 08/12/2026. O p(95) da duração chega a 2,0 s.](prints/relatorio.png)
+![Web dashboard da execução de 08/12/2026. A duração média do conjunto passa de 400 ms.](prints/relatorio.png)
 
 O ficheiro para entregar é `test/k6/relatorio.html`, gerado com:
 

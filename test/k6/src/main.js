@@ -43,27 +43,30 @@ export const options = {
       exec: 'closedScenario',
     },
     // Modelo aberto: carga baseada em taxa de chegada / throughput (iterações por segundo)
+    // 70 chegadas/s mantêm o total da API acima de 60/s, ponto em que
+    // GET /search/products passa a esperar 2 s. A média da rota fica acima de 400 ms.
     open_throughput_scenario: {
       executor: 'constant-arrival-rate',
-      rate: 10,
+      rate: 70,
       timeUnit: '1s',
       duration: '45s',
-      preAllocatedVUs: 5,
-      maxVUs: 30,
+      preAllocatedVUs: 50,
+      maxVUs: 200,
       startTime: '5s',
       exec: 'openScenario',
     },
   },
   thresholds: {
-    // SLO principal: até 400 ms (p95)
-    http_req_duration: [`p(95)<=${CONFIG.sloLatencyMs}`],
-    'http_req_duration{name:get_products}': [`p(95)<=${CONFIG.sloLatencyMs}`],
-    'http_req_duration{name:get_search}': [`p(95)<=${CONFIG.sloLatencyMs}`],
-    http_req_failed: ['rate<0.05'],
-    'http_req_failed{scenario:closed_vus_scenario}': ['rate<0.05'],
-    'http_req_failed{scenario:open_throughput_scenario}': ['rate<0.05'],
-    custom_order_creation_duration_ms: [`p(95)<=${CONFIG.sloLatencyMs}`],
-    custom_slo_violation_rate: ['rate<0.25'],
+    // SLO do enunciado: duração média <= 400 ms e taxa de erros <= 1%.
+    http_req_duration: [`avg<=${CONFIG.sloLatencyMs}`],
+    'http_req_duration{name:get_products}': [`avg<=${CONFIG.sloLatencyMs}`],
+    'http_req_duration{name:get_search}': [`avg<=${CONFIG.sloLatencyMs}`],
+    'http_req_duration{name:post_orders}': [`avg<=${CONFIG.sloLatencyMs}`],
+    http_req_failed: ['rate<=0.01'],
+    'http_req_failed{name:get_products}': ['rate<=0.01'],
+    'http_req_failed{name:get_search}': ['rate<=0.01'],
+    'http_req_failed{name:post_orders}': ['rate<=0.01'],
+    custom_order_creation_duration_ms: [`avg<=${CONFIG.sloLatencyMs}`],
   },
   summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)'],
 };
@@ -74,6 +77,24 @@ export function closedScenario(setupData) {
 
 export function openScenario() {
   runOpenModel(sharedFilters);
+}
+
+function collectEndpoints(metrics) {
+  const byTag = new Map();
+  for (const [name, metric] of Object.entries(metrics)) {
+    const match = name.match(/\{name:([^}]+)\}/);
+    if (!match || !metric.values) continue;
+    const tag = match[1];
+    if (!byTag.has(tag)) byTag.set(tag, { tag, avg: null, errorRate: null });
+    const entry = byTag.get(tag);
+    if (name.startsWith('http_req_duration') && metric.values.avg !== undefined) {
+      entry.avg = metric.values.avg;
+    }
+    if (name.startsWith('http_req_failed') && metric.values.rate !== undefined) {
+      entry.errorRate = metric.values.rate;
+    }
+  }
+  return Array.from(byTag.values());
 }
 
 function fmt(value, digits = 1) {
@@ -103,27 +124,21 @@ function render(data) {
 
   const lines = [
     'Achados face ao SLO',
-    `Aceite: p(95) <= ${CONFIG.sloLatencyMs} ms, http_req_failed < 5%, custom_slo_violation_rate < 25%`,
+    `Aceite: duracao media <= ${CONFIG.sloLatencyMs} ms e taxa de erros <= 1%`,
     `BASE_URL: ${CONFIG.baseUrl}`,
     '',
-    `http_req_duration p95: ${fmt(duration['p(95)'])} ms (max ${fmt(duration.max)} ms)`,
+    `http_req_duration media: ${fmt(duration.avg)} ms (p95 ${fmt(duration['p(95)'])} ms, max ${fmt(duration.max)} ms)`,
     `http_req_failed: ${fmt(failed === null ? null : failed * 100, 2)}%`,
-    `custom_order_creation_duration_ms p95: ${fmt(order['p(95)'])} ms`,
+    `custom_order_creation_duration_ms media: ${fmt(order.avg)} ms`,
     `custom_slo_violation_rate: ${fmt(violation === null ? null : violation * 100, 2)}%`,
     `custom_unique_accounts_created: ${accounts}`,
   ];
 
+  const endpoints = collectEndpoints(data.metrics);
   lines.push('');
-  lines.push('Por rota (tag name) e por cenário:');
-  for (const [name, metric] of Object.entries(data.metrics)) {
-    if (!metric.values) continue;
-    const tagged = name.includes('{name:') || name.includes('{scenario:');
-    if (!tagged) continue;
-    if (metric.values['p(95)'] !== undefined) {
-      lines.push(`- ${name} p95 ${fmt(metric.values['p(95)'])} ms (max ${fmt(metric.values.max)} ms)`);
-    } else if (metric.values.rate !== undefined) {
-      lines.push(`- ${name}: ${fmt(metric.values.rate * 100, 2)}%`);
-    }
+  lines.push('Por endpoint (tag name): media e taxa de erros');
+  for (const item of endpoints) {
+    lines.push(`- ${item.tag}: media ${fmt(item.avg)} ms, erros ${fmt(item.errorRate === null ? null : item.errorRate * 100, 2)}%`);
   }
 
   const checks = collectChecks(data.root_group);
@@ -137,17 +152,18 @@ function render(data) {
     }
   }
 
-  const slow = [];
-  for (const [name, metric] of Object.entries(data.metrics)) {
-    const p95 = metric.values && metric.values['p(95)'];
-    const isLatency = name.startsWith('http_req_duration') || name === 'custom_order_creation_duration_ms';
-    if (isLatency && p95 > CONFIG.sloLatencyMs) {
-      slow.push(`${name} p95 ${fmt(p95)} ms`);
+  const above = [];
+  for (const item of endpoints) {
+    if (item.avg > CONFIG.sloLatencyMs) {
+      above.push(`${item.tag}: media ${fmt(item.avg)} ms (limite ${CONFIG.sloLatencyMs} ms)`);
+    }
+    if (item.errorRate > 0.01) {
+      above.push(`${item.tag}: erros ${fmt(item.errorRate * 100, 2)}% (limite 1%)`);
     }
   }
   lines.push('');
-  lines.push(`Acima de ${CONFIG.sloLatencyMs} ms:`);
-  lines.push(slow.length ? slow.map((item) => `- ${item}`).join('\n') : 'nenhum');
+  lines.push('Acima do SLO (media > 400 ms ou erros > 1%):');
+  lines.push(above.length ? above.map((item) => `- ${item}`).join('\n') : 'nenhum');
 
   return `${lines.join('\n')}\n`;
 }
@@ -169,6 +185,7 @@ export function handleSummary(data) {
         uniqueAccounts: data.metrics.custom_unique_accounts_created
           ? data.metrics.custom_unique_accounts_created.values.count
           : 0,
+        endpoints: collectEndpoints(data.metrics),
       },
       null,
       2,
