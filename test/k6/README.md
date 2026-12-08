@@ -4,6 +4,8 @@ Teste de performance da [E-commerce Performance Lab API](../../README.md). A pas
 
 ## Executar
 
+É preciso Node.js 18 ou superior e o k6 no PATH. No Windows: `winget install k6 --source winget`. `k6 version` confirma a instalação.
+
 Na pasta da API:
 
 ```bash

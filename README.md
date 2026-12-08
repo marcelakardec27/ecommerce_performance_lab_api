@@ -5,6 +5,7 @@ API REST local para aulas de testes de performance com k6 e JMeter. A aplicaçã
 ## Requisitos e instalação
 
 - Node.js 18 ou superior e npm.
+- k6 no PATH. No Windows, como na aula: `winget install k6 --source winget`. Confirme com `k6 version` antes de correr o teste.
 
 Na pasta do projeto:
 
